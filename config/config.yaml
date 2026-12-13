@@ -1,0 +1,160 @@
+# Główna konfiguracja trackbota. Sekrety (klucze API, tokeny) trzymaj w pliku .env, NIE tutaj.
+
+exchange:
+  name: binance
+  ws_url: wss://stream.binance.com:9443/stream
+  rest_url: https://data-api.binance.vision
+  archive_url: https://data.binance.vision   # miesięczne paczki ZIP ze świecami (download --days > 45)
+
+symbols:
+  - BTCUSDT
+  - ETHUSDT
+  - SOLUSDT
+
+# Aliasy do dopasowywania newsów do aktywów
+assets:
+  BTCUSDT: [bitcoin, btc]
+  ETHUSDT: [ethereum, eth, ether]
+  SOLUSDT: [solana, sol]
+
+market:
+  window_candles: 1000        # ile świec 1m trzymamy w pamięci do liczenia wskaźników
+  hourly_warmup_days: 30      # historia godzinowa do analizy sezonowości
+  depth_levels: 10            # ile poziomów order booka liczymy do nierównowagi
+  burst_window_sec: 5         # okno wykrywania nagłego ruchu
+  burst_baseline_sec: 300     # okno bazowe (średni wolumen)
+  burst_volume_mult: 4.0      # wolumen w oknie musi być X razy większy niż zwykle
+  burst_min_move_bps: 8       # i cena musi się ruszyć o min. tyle punktów bazowych (8 bps = 0.08%)
+  burst_cooldown_sec: 30
+
+costs:
+  fee_rate: 0.001             # 0.1% prowizji Binance spot (taker)
+  slippage_bps: 2
+  default_spread_bps: 1.0     # spread przyjmowany w backteście
+  min_notional: 10            # minimalna wartość zlecenia w USDT
+
+risk:
+  paper:                      # limity dla botów uczących się (na niby) – luźniejsze, żeby porównać ryzyko
+    max_risk_per_trade: 0.03
+    max_daily_loss: 0.06
+    max_position_pct: 0.5
+    max_open_positions: 3
+    max_consecutive_losses: 6
+    cooldown_minutes: 60
+    min_stop_pct: 0.004       # stop min. 0.4% od ceny (koszty w obie strony to ~0.25%)
+    max_spread_bps: 5
+  live:                       # limity dla PRAWDZIWYCH pieniędzy – konserwatywne
+    max_risk_per_trade: 0.01  # max 1% kapitału ryzyka na transakcję
+    max_daily_loss: 0.03      # -3% w ciągu dnia = stop do końca dnia (UTC)
+    max_position_pct: 0.25
+    max_open_positions: 2
+    max_consecutive_losses: 4
+    cooldown_minutes: 120
+    min_stop_pct: 0.005
+    max_spread_bps: 3
+
+arena:
+  agents: 5
+  start_cash: 10000
+  # Każdy bot dostaje inny poziom ryzyka na transakcję – żeby sprawdzić, czy ryzykowniejszy radzi sobie lepiej.
+  risk_profiles: [0.005, 0.01, 0.015, 0.02, 0.03]
+  evolve_every_hours: 24
+  replace_worst: 2
+  min_trades_for_ranking: 3
+  entry_wait_sec: 20          # ile max czekać na lepszy spread po sygnale
+  notify_paper_trades: false
+
+evolution:
+  population: 30
+  generations: 15
+  elite: 4
+  tournament: 3
+  mutation_rate: 0.25
+  mutation_sigma: 0.15
+  train_fraction: 0.7         # 70% danych do nauki, 30% do sprawdzenia (walidacja)
+  min_trades: 8               # min. transakcji na 30 dni na symbol (poniżej – mała kara)
+  min_trades_cap_days: 90     # karę liczymy najwyżej za 90 dni, żeby przy latach historii nie wymuszała handlu
+  drawdown_penalty: 1.5
+  seed: 42
+  workers: 0                  # 0 = automatycznie
+
+# Strategia trendowa long/short na futures + protokół testów (docs/09_PROTOKOL_TESTOW.md).
+# Okresy i kryteria ustalone PRZED testami – nie zmieniaj ich po obejrzeniu wyników.
+research:
+  market: um
+  interval: 15m
+  dev_symbols: [BTCUSDT, ETHUSDT, SOLUSDT]
+  holdout_symbols: [BNBUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LINKUSDT, LTCUSDT, AVAXUSDT]
+  fresh_symbols: [TRXUSDT, DOTUSDT, ATOMUSDT, NEARUSDT, UNIUSDT, ETCUSDT, FILUSDT, AAVEUSDT, XLMUSDT, BCHUSDT]
+  family_overrides:           # ustawienia per rodzina strategii (research --family ...)
+    revert:
+      min_win_rate: 0.51      # wymóg użytkownika: min. 51% wygranych transakcji
+  dev_start: "2021-01-01"
+  dev_end: "2025-01-01"       # od tej daty HOLDOUT-CZAS (do końca danych)
+  wfo_bounds: ["2023-01-01", "2023-07-01", "2024-01-01", "2024-07-01", "2025-01-01"]
+  inner_val_fraction: 0.25    # w każdej nauce ostatnie 25% okresu służy do wyboru najlepszego z top 10
+  population: 60
+  generations: 30
+  elite: 4
+  tournament: 3
+  mutation_rate: 0.25
+  mutation_sigma: 0.15
+  min_trades_per_year: 5      # na monetę; mniej = mała kara
+  seed: 7
+  workers: 0
+  start_cash: 10000
+  max_leverage: 1.0           # bez dźwigni: pozycja max 1x kapitału
+  risk_per_trade: 0.01        # stałe w badaniu (nie ewoluuje); zwroty w raporcie są przy 1% ryzyka
+  max_holdout_looks: 3
+  costs:
+    fee_rate: 0.0005          # taker futures VIP0
+    slippage_bps: 3
+    half_spread_bps: 0.5
+
+# Boty long/short na żywo NA NIBY (python -m trackbot trend). Lista botów: python -m trackbot bots
+trend:
+  symbols: [BTCUSDT, ETHUSDT, SOLUSDT]
+  bots:                       # ID z data/bots/ – każdy dostaje własne start_cash (dzielone równo na monety)
+    - trend-main-r1           # przeszedł protokół (ryzyko 1%)
+    - trend-main-r8           # ten sam, ryzyko 8% – agresywny, nie przeszedł K2 (obsunięcie 25,9%)
+    - trend-wfo-2023h1        # wariant long+short
+    - trend-wfo-2024h1        # wariant long+short
+    - revert-main-r1          # powrót do średniej: ~64–70% wygranych, ale bez dowodu na zysk
+    - revert-wfo-2023h2       # powrót do średniej: 79% wygranych w swoim półroczu testowym
+  start_cash: 10000           # na niby, dzielone równo na monety (jak w teście)
+  risk_per_trade: 0.01        # używane tylko, gdy lista bots jest pusta
+  warmup_days: 400            # historia do wskaźników (EMA na 4h potrzebuje kilku miesięcy)
+  ws_url: wss://fstream.binance.com/market/stream   # świece futures (stary /stream ich już nie wysyła)
+news:
+  enabled: true
+  half_life_min: 60           # po ilu minutach wpływ newsa spada o połowę
+  max_age_hours: 6
+  rss_poll_sec: 60
+  reddit_poll_sec: 180
+  fear_greed_poll_sec: 3600
+  cryptopanic_poll_sec: 120
+  on_demand_min_interval_sec: 20
+  strong_threshold: 0.5
+  rss_feeds:
+    - https://www.coindesk.com/arc/outboundfeeds/rss/
+    - https://cointelegraph.com/rss
+    - https://decrypt.co/feed
+    - https://bitcoinmagazine.com/.rss/full/
+  reddit_subs: []             # np. [CryptoCurrency, Bitcoin] – Reddit często blokuje zapytania bez logowania (403)
+  cryptopanic_url: https://cryptopanic.com/api/developer/v2/posts/
+
+live:
+  enabled: false              # prawdziwy handel – włącz dopiero po testach
+  exchange: binance           # dowolna giełda wspierana przez ccxt
+  testnet: true               # najpierw testnet.binance.vision
+  max_capital_usdt: 100       # bot nie użyje więcej niż tyle, nawet jeśli na koncie jest więcej
+  agent: best                 # best = najlepszy z data/population.json, albo default
+  close_on_kill_switch: true
+
+dashboard:
+  enabled: true
+  host: 127.0.0.1             # na serwerze zostaw 127.0.0.1 i łącz się tunelem SSH
+  port: 8080
+
+telegram:
+  enabled: false

@@ -1,0 +1,29 @@
+services:
+  arena:
+    build: .
+    command: ["python", "-m", "trackbot", "arena"]
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TRACKBOT_DATA=/app/data
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    # panel tylko lokalnie na serwerze – dostęp przez tunel SSH (patrz docs/06_HOSTING_ORACLE.md)
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # Prawdziwy handel – uruchom dopiero po testach: docker compose --profile live up -d
+  live:
+    build: .
+    command: ["python", "-m", "trackbot", "live"]
+    profiles: ["live"]
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TRACKBOT_DATA=/app/data/live
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    ports:
+      - "127.0.0.1:8081:8080"

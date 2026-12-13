@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trackbot</title>
+<style>
+  :root { --bg:#0f1115; --card:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#8a93a6; --up:#22c55e; --down:#ef4444; --accent:#60a5fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  header { display:flex; gap:16px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  .pill { padding:2px 10px; border-radius:999px; background:var(--line); color:var(--muted); font-size:12px; }
+  .pill.live { background:#7f1d1d; color:#fff; } .pill.kill { background:var(--down); color:#fff; }
+  main { padding:16px 20px; display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; overflow:auto; }
+  section.wide { grid-column:1/-1; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th,td { text-align:right; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th:first-child,td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .up { color:var(--up); } .down { color:var(--down); } .muted { color:var(--muted); }
+  .ev { padding:6px 0; border-bottom:1px solid var(--line); }
+  .ev .k { display:inline-block; min-width:64px; font-size:11px; color:var(--accent); text-transform:uppercase; }
+  .note { color:var(--muted); font-size:12px; white-space:normal; text-align:left !important; max-width:360px; }
+  a { color:var(--accent); text-decoration:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>trackbot</h1>
+  <span id="mode" class="pill">…</span>
+  <span id="gen" class="pill"></span>
+  <span id="fg" class="pill"></span>
+  <span id="kill" class="pill kill" style="display:none">KILL SWITCH</span>
+  <span id="clock" class="muted"></span>
+  <span id="err" class="down"></span>
+</header>
+<main>
+  <section class="wide"><h2>Boty (ranking)</h2><table id="agents"></table></section>
+  <section class="wide"><h2>Rynek</h2><table id="market"></table></section>
+  <section><h2>Otwarte pozycje</h2><table id="positions"></table></section>
+  <section><h2>Wzorce godzinowe (serie dni)</h2><div id="streaks"></div></section>
+  <section><h2>Zdarzenia</h2><div id="events"></div></section>
+  <section><h2>Newsy</h2><div id="news"></div></section>
+</main>
+<script>
+const token = new URLSearchParams(location.search).get("token") || "";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? esc(u) : "#";
+const n = (v, d=2) => v == null ? "–" : Number(v).toFixed(d);
+const cls = v => v == null ? "" : v > 0 ? "up" : v < 0 ? "down" : "";
+const t = ms => new Date(ms).toLocaleTimeString();
+
+function render(s) {
+  const mode = document.getElementById("mode");
+  mode.textContent = s.mode.toUpperCase(); mode.className = "pill" + (s.mode === "live" ? " live" : "");
+  document.getElementById("gen").textContent = "pokolenie " + s.generation;
+  document.getElementById("fg").textContent = s.fear_greed ? `Fear&Greed ${s.fear_greed.value} (${s.fear_greed.label})` : "";
+  document.getElementById("kill").style.display = s.kill_switch ? "" : "none";
+  document.getElementById("clock").textContent = new Date(s.now).toLocaleString();
+
+  document.getElementById("agents").innerHTML =
+    "<tr><th>Bot</th><th>Ryzyko/trans.</th><th>Kapitał</th><th>Zwrot %</th><th>Max DD %</th><th>Transakcje</th><th>Win %</th><th>PF</th><th>Fitness</th><th>Status</th><th>Ostatnio</th></tr>" +
+    s.agents.map(a => `<tr><td>${esc(a.id)}</td><td>${n(a.risk_per_trade_pct,2)}%</td><td>${n(a.equity)}</td>
+      <td class="${cls(a.return_pct)}">${n(a.return_pct)}</td><td>${n(a.max_dd_pct)}</td><td>${a.trades}</td>
+      <td>${n(a.win_rate,0)}</td><td>${n(a.profit_factor)}</td><td>${n(a.fitness,4)}</td><td>${esc(a.risk_status)}</td>
+      <td class="note">${esc(a.note)}</td></tr>`).join("");
+
+  document.getElementById("market").innerHTML =
+    "<tr><th>Symbol</th><th>Bid</th><th>Spread bps</th><th>Kupujący (5m)</th><th>CVD 15m</th><th>Wolumen z</th><th>RSI</th><th>Trend</th><th>Wsparcie</th><th>Dyst. ATR</th><th>Opór</th><th>Book</th><th>Newsy</th><th>Sezon</th><th>Opóźn. ms</th></tr>" +
+    Object.entries(s.symbols).map(([sym, m]) => { const f = m.features || {}; return `<tr><td>${sym}</td><td>${n(m.bid,4)}</td>
+      <td>${n(m.spread_bps)}</td><td class="${cls((f.buy_ratio_5??.5)-.5)}">${n(f.buy_ratio_5 != null ? f.buy_ratio_5*100 : null,0)}%</td>
+      <td class="${cls(f.cvd_15)}">${n(f.cvd_15)}</td><td>${n(f.vol_z)}</td><td>${n(f.rsi,0)}</td><td class="${cls(f.htf_trend)}">${n(f.htf_trend)}</td>
+      <td>${n(f.support,4)}</td><td>${n(f.dist_support)}</td><td>${n(f.resistance,4)}</td><td class="${cls(m.imbalance)}">${n(m.imbalance)}</td>
+      <td class="${cls(m.news_score)}">${n(m.news_score)}</td><td class="${cls(f.seasonal)}">${n(f.seasonal)}</td><td>${n(m.latency_ms,0)}</td></tr>`; }).join("");
+
+  const pos = s.agents.flatMap(a => a.positions.map(p => ({...p, agent:a.id})));
+  document.getElementById("positions").innerHTML = pos.length ?
+    "<tr><th>Bot</th><th>Symbol</th><th>Setup</th><th>Wejście</th><th>Cena</th><th>Stop</th><th>P/L %</th></tr>" +
+    pos.map(p => { const pl = (p.price/p.entry-1)*100; return `<tr><td>${esc(p.agent)}</td><td>${p.symbol}</td><td>${esc(p.setup)}</td>
+      <td>${n(p.entry,4)}</td><td>${n(p.price,4)}</td><td>${n(p.stop,4)}</td><td class="${cls(pl)}">${n(pl)}</td></tr>`; }).join("")
+    : "<tr><td class='muted'>brak</td></tr>";
+
+  document.getElementById("streaks").innerHTML = Object.entries(s.symbols).map(([sym, m]) =>
+    (m.streaks||[]).map(x => `<div class="ev">${sym} <b>${String(x.hour).padStart(2,"0")}:00 UTC</b> – ${x.days} dni z rzędu
+      <span class="${x.direction === "wzrost" ? "up" : "down"}">${x.direction}</span> (śr. ${n(x.avg_pct)}%)</div>`).join("")).join("")
+    || "<div class='muted'>brak serii ≥ 4 dni</div>";
+
+  document.getElementById("events").innerHTML = s.events.map(e =>
+    `<div class="ev"><span class="muted">${t(e.ts)}</span> <span class="k">${esc(e.kind)}</span> <b>${esc(e.symbol)}</b> ${esc(e.text)}</div>`).join("");
+
+  document.getElementById("news").innerHTML = s.news.map(x =>
+    `<div class="ev"><span class="muted">${t(x.ts)} ${esc(x.source)}</span> <span class="${cls(x.sentiment)}">${n(x.sentiment)}</span>
+     <a href="${safeUrl(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a></div>`).join("") || "<div class='muted'>brak</div>";
+}
+
+async function tick() {
+  const err = document.getElementById("err");
+  try {
+    const r = await fetch("/api/state" + (token ? "?token=" + encodeURIComponent(token) : ""));
+    if (!r.ok) throw new Error(r.status === 401 ? "Brak dostępu – dodaj ?token=... do adresu" : "HTTP " + r.status);
+    render(await r.json());
+    err.textContent = "";
+  } catch (e) {
+    err.textContent = "Błąd: " + e.message;
+  }
+  setTimeout(tick, 2000);
+}
+tick();
+</script>
+</body>
+</html>
